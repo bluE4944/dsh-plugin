@@ -38,11 +38,16 @@ The row in `cordis.patch.yml`:
 | `cacheSeconds` | `20` | How long one read is reused |
 | `staleSeconds` | `600` | How long the last good read survives an upstream failure (never below `cacheSeconds`) |
 | `apiBaseUrl` | `https://api.commandcode.ai` | API origin |
-| `monthlyCredits` | plan-dependent | Optional nominal monthly allowance used as the usage bar denominator. The remaining amount is always read from the account API. |
+| `monthlyCredits` | none | Optional nominal monthly allowance used only for the estimated usage bar; must be a finite number in `(0, 10000000]`. Omitted/`null` means no percentage is shown; invalid values fail activation instead of falling back to a guess. |
 
 ## Effective allowances
 
-Command Code's plan allowances are model-dependent and can change independently of the CLI: GOAT is advertised as up to `$100` in effective usage, with DeepSeek V4.1 Flash listed at `$100` (other models may have a lower allowance). The plugin therefore uses the account API's remaining/purchased/free credits for the displayed **left** balance, uses the current plan table only as the default bar denominator (GOAT `$100`), and lets `monthlyCredits` in the row config override that denominator when an account or promotion differs. The headline "spent" figure is `allowance - remaining`, so it reconciles with the bar; the API's `totalCost` remains shown separately as usage cost. The API does not expose a per-model allowance breakdown, so the panel reports the account-wide balance rather than guessing usage for one model.
+Command Code's plan allowances are model-dependent and can change independently of the CLI: GOAT is advertised as up to `$100` in effective usage, with DeepSeek V4.1 Flash listed at `$100`, while other models or legacy accounts can have a lower allowance. The account API exposes the remaining monthly/purchased/free credits and billing-period usage, but **does not expose a per-model allowance breakdown**. The plugin therefore does not hardcode a nominal quota or infer which model consumed it:
+
+- `remaining` is always the API balance (monthly + purchased + free).
+- `usageCost` is the API's `totalCost`; `creditsCharged` is `totalCredits` when present. They are shown separately and never replaced by a calculated number.
+- Set `monthlyCredits` in this row's config when you know the nominal allowance that applies to the account/model you use. For example, GOAT with DeepSeek V4.1 Flash can use `monthlyCredits: 100`. For mixed usage or an account with a lower allowance, omit it or choose an appropriate conservative value.
+- With `monthlyCredits` set and an active subscription, the panel charts `allowanceUsed = allowance - monthlyRemaining` (clamped at zero) and labels it as an **estimated allowance used**, not as actual spend. Purchased/free credits are extra balances and do not change the plan percentage. Without an active allowance setting, no percentage bar is displayed.
 
 ## Turning it off
 

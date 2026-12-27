@@ -16,7 +16,9 @@
         cacheSeconds: 20
         # Seconds to keep serving the last good read while the upstream call fails.
         staleSeconds: 600
-        # Optional nominal monthly allowance for the usage bar. When omitted, the
-        # plugin uses its plan table (GOAT: up to $100, including DeepSeek V4.1
-        # Flash); the remaining balance always comes from the account API.
+        # Optional nominal monthly allowance for the usage bar. It is deliberately
+        # not built in because Command Code allowances depend on plan, model and
+        # promotions (for example GOAT + DeepSeek V4.1 Flash is advertised at
+        # $100). Set it only when it matches this account/model. When omitted no
+        # percentage bar is shown; balance and usage cost still come from the API.
         # monthlyCredits: 100

@@ -18,7 +18,9 @@ window.__ModuleLoader__.load({
       intro: 'Live plan and usage for the Command Code account behind this profile\u2019s API key.',
       usage: 'Usage',
       left: 'left',
-      spent: '{amount} spent',
+      allowanceUsed: '{amount} of allowance used (estimated)',
+      noAllowance: 'No active allowance to chart; showing account balance and usage cost only.',
+      charged: 'Credits charged',
       renewsIn: 'renews in {days} days',
       renewsToday: 'renews today',
       noRenewal: 'no renewal scheduled',
@@ -55,7 +57,9 @@ window.__ModuleLoader__.load({
       intro: '当前档案 API Key 所对应的 Command Code 账户套餐与用量。',
       usage: '用量',
       left: '剩余',
-      spent: '已用 {amount}',
+      allowanceUsed: '额度已用 {amount}（估算）',
+      noAllowance: '没有可用的生效周期额度，仅显示账户余额与用量花费。',
+      charged: '实际扣费额度',
       renewsIn: '{days} 天后续费',
       renewsToday: '今天续费',
       noRenewal: '无续费计划',
@@ -294,8 +298,10 @@ window.__ModuleLoader__.load({
       const busy = state.refreshing === true
       const data = state.phase === 'ready' ? state.data : null
       const loading = state.phase === 'loading'
-      const percent = data === null ? 0 : Number(data.credits.usedPercent)
+      const hasProgress = data !== null && data.credits.allowanceActive === true && Number.isFinite(Number(data.credits.usedPercent))
+      const percent = hasProgress ? Number(data.credits.usedPercent) : 0
       const tone = toneOf(percent)
+      const chargedDiffers = data !== null && Math.abs(Number(data.credits.creditsCharged) - Number(data.credits.usageCost)) > 0.005
       const account = data?.account ?? null
       const identity = account?.name ?? account?.userName ?? null
       const plan = data?.plan ?? null
@@ -370,19 +376,23 @@ window.__ModuleLoader__.load({
             h('span', { className: 'ccu_amountSuffix' }, t('left')),
             data === null
               ? null
-              : h('span', { className: 'ccu_headlineMeta' }, t('spent', { amount: money(data.credits.used) }))),
+              : hasProgress
+                ? h('span', { className: 'ccu_headlineMeta' }, t('allowanceUsed', { amount: money(data.credits.allowanceUsed) }))
+                : null),
 
-          h('div', {
+          hasProgress ? h('div', {
             className: 'ccu_bar ccu_barLg',
             role: 'progressbar',
             'aria-valuenow': Math.round(percent),
             'aria-valuemin': 0,
             'aria-valuemax': 100,
-            'aria-label': t('usage'),
-          }, h('span', { className: 'ccu_barFill', style: { width: `${percent}%`, background: tone } })),
-          h('div', { className: 'ccu_barLegend' },
-            h('span', null, data === null ? '' : t('usedShare', { percent: Math.round(percent) })),
-            h('span', null, data === null ? '' : t('pool', { amount: money(data.credits.pool) }))),
+            'aria-label': t('allowanceUsed', { amount: money(data.credits.allowanceUsed) }),
+          }, h('span', { className: 'ccu_barFill', style: { width: `${percent}%`, background: tone } })) : null,
+          data === null ? null : hasProgress
+            ? h('div', { className: 'ccu_barLegend' },
+                h('span', null, t('usedShare', { percent: Math.round(percent) })),
+                h('span', null, t('pool', { amount: money(data.credits.allowance) })))
+            : h('div', { className: 'ccu_barLegend' }, h('span', null, t('noAllowance'))),
 
           h('div', { className: 'ccu_divider' }),
 
@@ -394,7 +404,10 @@ window.__ModuleLoader__.load({
               Row({ key: 'tokens', label: t('tokens'), value: count(data.usage.tokens) }),
               Row({ key: 'requests', label: t('requests'), value: count(data.usage.totalCount) }),
               Row({ key: 'success', label: t('successRate'), value: `${Math.round(data.usage.successRate)}%` }),
-              Row({ key: 'cost', label: t('usageCost'), value: money(data.credits.spent) }),
+              Row({ key: 'cost', label: t('usageCost'), value: money(data.credits.usageCost) }),
+              ...(chargedDiffers
+                ? [Row({ key: 'charged', label: t('charged'), value: money(data.credits.creditsCharged) })]
+                : []),
             ],
 
           h('div', { className: 'ccu_footer' },

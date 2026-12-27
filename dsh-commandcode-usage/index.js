@@ -36,23 +36,12 @@ export const inject = ['credentials', 'connection']
 const USAGE_PATH = '/api/commandcode-usage'
 
 /**
- * Effective monthly allowance per plan id. GOAT is model-dependent and is
- * advertised as up to $100 (DeepSeek V4.1 Flash); pin `monthlyCredits` in the
- * row config if an account or promotion has a different nominal allowance.
+ * Display labels for exact plan ids. Nominal allowances are intentionally not
+ * part of the built-in catalog: Command Code's effective allowance is
+ * model-dependent and promotional (GOAT + DeepSeek V4.1 Flash is advertised at
+ * up to $100, while other models/accounts can differ). The numeric allowance
+ * is therefore an explicit per-install `monthlyCredits` setting.
  */
-const PLAN_CREDITS = {
-  'individual-go': 10,
-  'individual-go-v1': 10,
-  'individual-goat': 100,
-  'individual-pro': 30,
-  'individual-pro-v1': 80,
-  'individual-provider': 15,
-  'individual-max': 150,
-  'individual-ultra': 300,
-  'teams-pro': 40,
-}
-
-/** Display label per plan id. */
 const PLAN_LABELS = {
   'individual-go': 'Go',
   'individual-go-v1': 'Go',
@@ -65,22 +54,41 @@ const PLAN_LABELS = {
   'teams-pro': 'Teams Pro',
 }
 
-/** Longest plan id first, so `individual-pro-v1` wins over `individual-pro`. */
-const PLAN_IDS = Object.keys(PLAN_CREDITS).sort((a, b) => b.length - a.length)
-
 /** Upstream calls time out well inside the panel's own patience. */
 const UPSTREAM_TIMEOUT_MS = 12_000
 
 /**
- * Resolve one plan id to its display label and total monthly credits.
+ * Resolve one plan id to its display label by exact normalized id. Suffixes or
+ * legacy variants must not inherit another plan's label or allowance.
  * @param planId - upstream plan id.
  * @returns the plan identity.
  */
 function planOf(planId) {
-  const id = String(planId).toLowerCase().replace(/_/g, '-')
-  const match = PLAN_IDS.find(candidate => id.startsWith(candidate))
-  if (match === undefined) return { id: String(planId), label: String(planId), monthlyCredits: null }
-  return { id: String(planId), label: PLAN_LABELS[match], monthlyCredits: PLAN_CREDITS[match] }
+  const normalized = String(planId).toLowerCase().replace(/_/g, '-')
+  const label = Object.hasOwn(PLAN_LABELS, normalized) ? PLAN_LABELS[normalized] : String(planId)
+  return { id: String(planId), label }
+}
+
+/**
+ * Validate the row's numeric settings once at activation. Invalid values fail
+ * loudly instead of silently falling back to a fabricated allowance.
+ * @param config - raw row config.
+ * @returns normalized numeric settings.
+ */
+export function resolvePluginConfig(config = {}) {
+  const rawAllowance = config.monthlyCredits
+  let monthlyCredits = null
+  if (rawAllowance !== undefined && rawAllowance !== null) {
+    if (typeof rawAllowance !== 'number' || !Number.isFinite(rawAllowance) || rawAllowance <= 0 || rawAllowance > 10_000_000) {
+      throw new TypeError('monthlyCredits must be a finite number greater than 0 and at most 10000000')
+    }
+    monthlyCredits = rawAllowance
+  }
+  return {
+    monthlyCredits,
+    cacheSeconds: numberOf(config.cacheSeconds, 20, 0, 3600),
+    staleSeconds: numberOf(config.staleSeconds, 600, 0, 86_400),
+  }
 }
 
 /**
@@ -150,24 +158,26 @@ function limitWindow(value) {
  */
 export function project(whoami, credits, subscription, summary, options = {}) {
   const planData = subscription?.data ?? null
+  const planActive = planData?.status === 'active'
   const plan = typeof planData?.planId === 'string' ? planOf(planData.planId) : null
   const wallets = credits?.credits ?? null
   const monthly = Math.max(0, Number(wallets?.monthlyCredits ?? 0))
   const purchased = Math.max(0, Number(wallets?.purchasedCredits ?? 0))
   const free = Math.max(0, Number(wallets?.freeCredits ?? 0))
   const remaining = monthly + purchased + free
-  const spent = Math.max(0, Number(summary?.totalCost ?? 0))
-  const charged = Math.max(0, Number(summary?.totalCredits ?? spent))
-  const configured = Number(options.monthlyCredits)
-  const allowanceOverride = Number.isFinite(configured) && configured > 0 ? configured : null
-  const nominal = allowanceOverride ?? plan?.monthlyCredits ?? null
-  // The pool the panel divides by: an active plan's effective allowance when
-  // known, otherwise what is left plus what this period already consumed.
-  const pool = planData?.status === 'active' && nominal !== null
-    ? Math.max(nominal, monthly) + purchased + free
-    : remaining + spent
-  const used = Math.max(0, pool - remaining)
-  const usedPercent = pool > 0 ? Math.min(100, Math.max(0, (used / pool) * 100)) : 0
+  const extra = purchased + free
+  const usageCost = Math.max(0, Number(summary?.totalCost ?? 0))
+  const rawCharged = Number(summary?.totalCredits)
+  const creditsCharged = Number.isFinite(rawCharged) ? Math.max(0, rawCharged) : usageCost
+  const allowance = typeof options.allowance === 'number' && Number.isFinite(options.allowance) && options.allowance > 0
+    ? options.allowance
+    : null
+  const allowanceActive = planActive && allowance !== null
+  // Derived from the explicitly configured nominal allowance and the API's
+  // remaining monthly credit only. It is not API spend and never includes
+  // purchased/free balances.
+  const allowanceUsed = allowanceActive ? Math.min(allowance, Math.max(0, allowance - monthly)) : null
+  const usedPercent = allowanceActive ? (allowanceUsed / allowance) * 100 : null
   const periodEnd = typeof planData?.currentPeriodEnd === 'string' ? planData.currentPeriodEnd : null
   const renewAt = periodEnd === null ? Number.NaN : Date.parse(periodEnd)
   const now = Date.now()
@@ -181,8 +191,6 @@ export function project(whoami, credits, subscription, summary, options = {}) {
     },
     plan: plan === null ? null : {
       ...plan,
-      monthlyCredits: nominal,
-      allowanceOverridden: allowanceOverride !== null,
       status: typeof planData.status === 'string' ? planData.status : null,
       periodStart: typeof planData.currentPeriodStart === 'string' ? planData.currentPeriodStart : null,
       periodEnd,
@@ -192,12 +200,15 @@ export function project(whoami, credits, subscription, summary, options = {}) {
       monthly,
       purchased,
       free,
+      extra,
       remaining,
-      used,
-      spent,
-      charged,
-      pool,
+      allowance,
+      allowanceSource: allowance === null ? 'none' : 'config',
+      allowanceActive,
+      allowanceUsed,
       usedPercent,
+      usageCost,
+      creditsCharged,
       threshold: Number(wallets?.creditThreshold ?? 0),
       belowThreshold: wallets?.belowThreshold === true,
     },
@@ -206,28 +217,6 @@ export function project(whoami, credits, subscription, summary, options = {}) {
       fiveHour: limitWindow(windowLimits?.fiveHour),
       weekly: limitWindow(windowLimits?.weekly),
     },
-    sandbox: credits?.sandboxAccess === true || credits?.sandboxMinutes
-      ? {
-          access: credits.sandboxAccess === true,
-          usedMinutes: Number(credits.sandboxMinutes?.usedMinutes ?? 0),
-          limitMinutes: Number(credits.sandboxMinutes?.limitMinutes ?? 0),
-          overageUsd: Number(credits.sandboxMinutes?.overageUsd ?? 0),
-          resetAt: Number(credits.sandboxMinutes?.resetAt ?? 0) || null,
-        }
-      : null,
-    moat: credits?.moat && typeof credits.moat === 'object'
-      ? {
-          interval: typeof credits.moat.interval === 'string' ? credits.moat.interval : null,
-          currentPeriodEnd: Number(credits.moat.currentPeriodEnd ?? 0) || null,
-          cancelAtPeriodEnd: credits.moat.cancelAtPeriodEnd === true,
-          savingsTotalUsd: Number(credits.moat.savingsTotalUsd ?? 0),
-          discounts: Array.isArray(credits.moat.discounts)
-            ? credits.moat.discounts
-                .filter(entry => entry && typeof entry.modelId === 'string' && Number.isFinite(Number(entry.percentOff)))
-                .map(entry => ({ modelId: entry.modelId, percentOff: Number(entry.percentOff) }))
-            : [],
-        }
-      : null,
     usage: {
       totalCount: Number(summary?.totalCount ?? 0),
       completedCount: Number(summary?.completedCount ?? 0),
@@ -250,15 +239,13 @@ export function project(whoami, credits, subscription, summary, options = {}) {
  * @param config - the row's config.
  */
 export function apply(ctx, config = {}) {
+  const settings = resolvePluginConfig(config)
   const apiKeyEnv = typeof config.apiKeyEnv === 'string' && config.apiKeyEnv.length > 0
     ? config.apiKeyEnv
     : 'COMMANDCODE_API_KEY'
   const baseUrl = String(config.apiBaseUrl ?? 'https://api.commandcode.ai').replace(/\/+$/, '')
-  const cacheMs = numberOf(config.cacheSeconds, 20, 0, 3600) * 1000
-  const staleMs = Math.max(cacheMs, numberOf(config.staleSeconds, 600, 0, 86_400) * 1000)
-  const configuredMonthlyCredits = config.monthlyCredits === undefined || config.monthlyCredits === null
-    ? null
-    : numberOf(config.monthlyCredits, NaN, 0, 1_000_000)
+  const cacheMs = settings.cacheSeconds * 1000
+  const staleMs = Math.max(cacheMs, settings.staleSeconds * 1000)
   let snapshot = null
   let fetchedAt = 0
   let inflight = null
@@ -284,7 +271,7 @@ export function apply(ctx, config = {}) {
         : '/alpha/usage/summary',
       apiKey,
     )
-    return project(whoami, credits, subscription, summary, { monthlyCredits: configuredMonthlyCredits })
+    return project(whoami, credits, subscription, summary, { allowance: settings.monthlyCredits })
   }
 
   /**

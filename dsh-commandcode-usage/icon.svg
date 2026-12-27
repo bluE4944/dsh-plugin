@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <!-- A half-filled allowance dial: a usage panel reads as "how much of the
+       period is spent", so the subject is one arc and its remainder. -->
+  <circle cx="18" cy="18" r="12" fill="none" stroke="#4a5568" stroke-width="3.5"
+    stroke-linecap="round" opacity="0.45"
+    stroke-dasharray="37.7 75.4" transform="rotate(0 18 18)"/>
+  <circle cx="18" cy="18" r="12" fill="none" stroke="#4ea1ff" stroke-width="3.5"
+    stroke-linecap="round" stroke-dasharray="30.2 45.2" transform="rotate(-90 18 18)"/>
+  <circle cx="18" cy="18" r="3.2" fill="#ffb454"/>
+</svg>

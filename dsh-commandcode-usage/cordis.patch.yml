@@ -1,0 +1,18 @@
+# Insert the Command Code usage panel into the running profile.
+#
+# The row is one plugin with two halves:
+#   - Host: registers an authenticated read-only route (`/api/commandcode-usage`)
+#     that queries the Command Code account API with the key already stored for
+#     the `llm-pi-ai` provider, so no second credential is needed.
+#   - Client: renders the page as a section in Settings.
+- insert:
+    - id: commandcode-usage
+      name: '@local/dsh-commandcode-usage'
+      config:
+        # Credential reference holding the Command Code API key. Keep the default
+        # so the panel reuses the key the CommandCode provider is configured with.
+        apiKeyEnv: COMMANDCODE_API_KEY
+        # Seconds a successful read is reused before the panel queries again.
+        cacheSeconds: 20
+        # Seconds to keep serving the last good read while the upstream call fails.
+        staleSeconds: 600

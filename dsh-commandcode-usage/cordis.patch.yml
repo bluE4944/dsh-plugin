@@ -16,3 +16,7 @@
         cacheSeconds: 20
         # Seconds to keep serving the last good read while the upstream call fails.
         staleSeconds: 600
+        # Optional nominal monthly allowance for the usage bar. When omitted, the
+        # plugin uses its plan table (GOAT: up to $100, including DeepSeek V4.1
+        # Flash); the remaining balance always comes from the account API.
+        # monthlyCredits: 100

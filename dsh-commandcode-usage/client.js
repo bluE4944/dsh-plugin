@@ -370,7 +370,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'ccu_amountSuffix' }, t('left')),
             data === null
               ? null
-              : h('span', { className: 'ccu_headlineMeta' }, t('spent', { amount: money(data.credits.spent) }))),
+              : h('span', { className: 'ccu_headlineMeta' }, t('spent', { amount: money(data.credits.used) }))),
 
           h('div', {
             className: 'ccu_bar ccu_barLg',

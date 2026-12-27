@@ -16,6 +16,12 @@
  *   GET /alpha/billing/subscriptions
  *   GET /alpha/usage/summary?since=<periodStart>
  *
+ * Command Code moved GOAT to model-dependent effective allowances (for example
+ * DeepSeek V4.1 Flash is advertised at up to $100) while the account endpoints
+ * still return only the remaining wallet. The plan table below is a default
+ * for the usage bar; `monthlyCredits` in the row config wins, and the server's
+ * remaining/purchased/free balances are always authoritative for the balance.
+ *
  * The bundle imports nothing, so a linked local directory works without
  * installing packages into the profile.
  */
@@ -29,11 +35,15 @@ export const inject = ['credentials', 'connection']
 /** Authenticated route serving the panel's data, below Connection's `/api` mount. */
 const USAGE_PATH = '/api/commandcode-usage'
 
-/** Plan catalog, mirroring the CLI's total monthly credits per plan id. */
+/**
+ * Effective monthly allowance per plan id. GOAT is model-dependent and is
+ * advertised as up to $100 (DeepSeek V4.1 Flash); pin `monthlyCredits` in the
+ * row config if an account or promotion has a different nominal allowance.
+ */
 const PLAN_CREDITS = {
   'individual-go': 10,
   'individual-go-v1': 10,
-  'individual-goat': 70,
+  'individual-goat': 100,
   'individual-pro': 30,
   'individual-pro-v1': 80,
   'individual-provider': 15,
@@ -138,7 +148,7 @@ function limitWindow(value) {
  * @param summary - `/alpha/usage/summary` body.
  * @returns the panel snapshot.
  */
-export function project(whoami, credits, subscription, summary) {
+export function project(whoami, credits, subscription, summary, options = {}) {
   const planData = subscription?.data ?? null
   const plan = typeof planData?.planId === 'string' ? planOf(planData.planId) : null
   const wallets = credits?.credits ?? null
@@ -147,12 +157,17 @@ export function project(whoami, credits, subscription, summary) {
   const free = Math.max(0, Number(wallets?.freeCredits ?? 0))
   const remaining = monthly + purchased + free
   const spent = Math.max(0, Number(summary?.totalCost ?? 0))
-  // The pool the panel divides by: an active plan's own allowance when it is
-  // known, otherwise what is left plus what this period already spent.
-  const pool = planData?.status === 'active' && plan?.monthlyCredits !== null
-    ? Math.max(plan.monthlyCredits, monthly) + purchased + free
+  const charged = Math.max(0, Number(summary?.totalCredits ?? spent))
+  const configured = Number(options.monthlyCredits)
+  const allowanceOverride = Number.isFinite(configured) && configured > 0 ? configured : null
+  const nominal = allowanceOverride ?? plan?.monthlyCredits ?? null
+  // The pool the panel divides by: an active plan's effective allowance when
+  // known, otherwise what is left plus what this period already consumed.
+  const pool = planData?.status === 'active' && nominal !== null
+    ? Math.max(nominal, monthly) + purchased + free
     : remaining + spent
-  const usedPercent = pool > 0 ? Math.min(100, Math.max(0, ((pool - remaining) / pool) * 100)) : 0
+  const used = Math.max(0, pool - remaining)
+  const usedPercent = pool > 0 ? Math.min(100, Math.max(0, (used / pool) * 100)) : 0
   const periodEnd = typeof planData?.currentPeriodEnd === 'string' ? planData.currentPeriodEnd : null
   const renewAt = periodEnd === null ? Number.NaN : Date.parse(periodEnd)
   const now = Date.now()
@@ -166,6 +181,8 @@ export function project(whoami, credits, subscription, summary) {
     },
     plan: plan === null ? null : {
       ...plan,
+      monthlyCredits: nominal,
+      allowanceOverridden: allowanceOverride !== null,
       status: typeof planData.status === 'string' ? planData.status : null,
       periodStart: typeof planData.currentPeriodStart === 'string' ? planData.currentPeriodStart : null,
       periodEnd,
@@ -176,7 +193,9 @@ export function project(whoami, credits, subscription, summary) {
       purchased,
       free,
       remaining,
+      used,
       spent,
+      charged,
       pool,
       usedPercent,
       threshold: Number(wallets?.creditThreshold ?? 0),
@@ -187,6 +206,28 @@ export function project(whoami, credits, subscription, summary) {
       fiveHour: limitWindow(windowLimits?.fiveHour),
       weekly: limitWindow(windowLimits?.weekly),
     },
+    sandbox: credits?.sandboxAccess === true || credits?.sandboxMinutes
+      ? {
+          access: credits.sandboxAccess === true,
+          usedMinutes: Number(credits.sandboxMinutes?.usedMinutes ?? 0),
+          limitMinutes: Number(credits.sandboxMinutes?.limitMinutes ?? 0),
+          overageUsd: Number(credits.sandboxMinutes?.overageUsd ?? 0),
+          resetAt: Number(credits.sandboxMinutes?.resetAt ?? 0) || null,
+        }
+      : null,
+    moat: credits?.moat && typeof credits.moat === 'object'
+      ? {
+          interval: typeof credits.moat.interval === 'string' ? credits.moat.interval : null,
+          currentPeriodEnd: Number(credits.moat.currentPeriodEnd ?? 0) || null,
+          cancelAtPeriodEnd: credits.moat.cancelAtPeriodEnd === true,
+          savingsTotalUsd: Number(credits.moat.savingsTotalUsd ?? 0),
+          discounts: Array.isArray(credits.moat.discounts)
+            ? credits.moat.discounts
+                .filter(entry => entry && typeof entry.modelId === 'string' && Number.isFinite(Number(entry.percentOff)))
+                .map(entry => ({ modelId: entry.modelId, percentOff: Number(entry.percentOff) }))
+            : [],
+        }
+      : null,
     usage: {
       totalCount: Number(summary?.totalCount ?? 0),
       completedCount: Number(summary?.completedCount ?? 0),
@@ -215,6 +256,9 @@ export function apply(ctx, config = {}) {
   const baseUrl = String(config.apiBaseUrl ?? 'https://api.commandcode.ai').replace(/\/+$/, '')
   const cacheMs = numberOf(config.cacheSeconds, 20, 0, 3600) * 1000
   const staleMs = Math.max(cacheMs, numberOf(config.staleSeconds, 600, 0, 86_400) * 1000)
+  const configuredMonthlyCredits = config.monthlyCredits === undefined || config.monthlyCredits === null
+    ? null
+    : numberOf(config.monthlyCredits, NaN, 0, 1_000_000)
   let snapshot = null
   let fetchedAt = 0
   let inflight = null
@@ -240,7 +284,7 @@ export function apply(ctx, config = {}) {
         : '/alpha/usage/summary',
       apiKey,
     )
-    return project(whoami, credits, subscription, summary)
+    return project(whoami, credits, subscription, summary, { monthlyCredits: configuredMonthlyCredits })
   }
 
   /**

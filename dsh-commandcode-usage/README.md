@@ -38,6 +38,11 @@ The row in `cordis.patch.yml`:
 | `cacheSeconds` | `20` | How long one read is reused |
 | `staleSeconds` | `600` | How long the last good read survives an upstream failure (never below `cacheSeconds`) |
 | `apiBaseUrl` | `https://api.commandcode.ai` | API origin |
+| `monthlyCredits` | plan-dependent | Optional nominal monthly allowance used as the usage bar denominator. The remaining amount is always read from the account API. |
+
+## Effective allowances
+
+Command Code's plan allowances are model-dependent and can change independently of the CLI: GOAT is advertised as up to `$100` in effective usage, with DeepSeek V4.1 Flash listed at `$100` (other models may have a lower allowance). The plugin therefore uses the account API's remaining/purchased/free credits for the displayed **left** balance, uses the current plan table only as the default bar denominator (GOAT `$100`), and lets `monthlyCredits` in the row config override that denominator when an account or promotion differs. The headline "spent" figure is `allowance - remaining`, so it reconciles with the bar; the API's `totalCost` remains shown separately as usage cost. The API does not expose a per-model allowance breakdown, so the panel reports the account-wide balance rather than guessing usage for one model.
 
 ## Turning it off
 

@@ -1,0 +1,7 @@
+# Insert the Codex delegation bridge into the running profile.
+# The row is a Host-only plugin: it registers local HTTP routes on the Web
+# GUI's server so an external trusted process (Codex) can create Sessions,
+# submit prompts, and read results from the live Desktop app.
+- insert:
+    - id: codex-delegate
+      name: '@local/dsh-codex-delegate'

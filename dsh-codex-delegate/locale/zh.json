@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex 委派桥",
+    "description": "本机 HTTP 桥：让 Codex 等受信任的本机程序把任务交给正在运行的 DeepSeek Harness 桌面端，并取回结果。"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex Delegate Bridge",
+    "description": "Local HTTP bridge that lets Codex hand tasks to the running DeepSeek Harness desktop app and read the results back."
+  }
+}

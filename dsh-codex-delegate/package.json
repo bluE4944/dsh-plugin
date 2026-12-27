@@ -1,0 +1,28 @@
+{
+  "name": "@local/dsh-codex-delegate",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local HTTP bridge that lets Codex (or any trusted local tool) delegate tasks into the running DeepSeek Harness desktop app.",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "impl.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": "^0.4.0-rc.1"
+  }
+}
